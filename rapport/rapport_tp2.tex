@@ -1,0 +1,242 @@
+\documentclass[10pt,a4paper]{article}
+
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage[french]{babel}
+\usepackage{geometry}
+\usepackage{graphicx}
+\usepackage{xcolor}
+\usepackage{hyperref}
+\usepackage{booktabs}
+\usepackage{listings}
+\usepackage{fancyhdr}
+\usepackage{float}
+\usepackage{subcaption}
+\usepackage{titlesec}
+\usepackage{parskip}
+\usepackage{enumitem}
+
+\geometry{top=1.8cm, bottom=1.8cm, left=1.8cm, right=1.8cm}
+\emergencystretch=2em
+
+% Palette sobre (bleu INPT / gris foncé)
+\definecolor{inptblue}{HTML}{0B3D91}
+\definecolor{slate}{HTML}{334155}
+\definecolor{codebg}{HTML}{F8FAFC}
+\definecolor{codeborder}{HTML}{CBD5E1}
+
+\hypersetup{
+  colorlinks=true,
+  linkcolor=inptblue,
+  urlcolor=inptblue,
+  plainpages=false
+}
+
+% Style des titres
+\titleformat{\section}{\large\bfseries\color{inptblue}}{\thesection.}{0.5em}{}[\titlerule]
+\titleformat{\subsection}{\normalsize\bfseries\color{slate}}{\thesubsection}{0.5em}{}
+\titlespacing*{\section}{0pt}{10pt}{5pt}
+\titlespacing*{\subsection}{0pt}{7pt}{3pt}
+
+% En-têtes et pieds de page
+\pagestyle{fancy}
+\fancyhf{}
+\lhead{\small\textcolor{slate}{Infrastructure as Code}}
+\rhead{\small\textcolor{slate}{TP2 (Partie 1) -- Terraform sur GCP}}
+\cfoot{\small\thepage}
+\renewcommand{\headrulewidth}{0.4pt}
+
+% Style des blocs de code
+\lstset{
+  basicstyle=\ttfamily\footnotesize,
+  backgroundcolor=\color{codebg},
+  frame=single,
+  rulecolor=\color{codeborder},
+  breaklines=true,
+  columns=fullflexible,
+  keepspaces=true,
+  aboveskip=5pt,
+  belowskip=5pt
+}
+
+\begin{document}
+
+% ==================== PAGE DE GARDE ====================
+\pagenumbering{roman}
+\begin{titlepage}
+  \noindent
+  \begin{minipage}{0.45\textwidth}
+    \includegraphics[height=2.1cm]{logos/INPT.png}
+  \end{minipage}
+  \hfill
+  \begin{minipage}{0.45\textwidth}
+    \raggedleft
+    \includegraphics[height=2.1cm]{logos/Logo_ANRT_NV.jpg}
+  \end{minipage}
+
+  \vspace{2.4cm}
+
+  \begin{center}
+    {\large\textsc{Institut National des Postes et Télécommunications}}\\[0.3cm]
+    {\normalsize Filière Sciences des données -- Infrastructure as Code}
+
+    \vspace{1.6cm}
+    \rule{\textwidth}{1.2pt}\\[0.5cm]
+    {\LARGE\bfseries\color{inptblue} Compte-rendu du TP2 -- Partie 1}\\[0.35cm]
+    {\Large Déploiement d'une machine virtuelle dans le cloud avec Terraform (Google Cloud Platform)}\\[0.35cm]
+    \rule{\textwidth}{1.2pt}
+
+    \vspace{1.6cm}
+
+    \begin{tabular}{rl}
+      \textbf{Réalisé par :} & Diallo Mamadou Tahirou \\[0.2cm]
+      \textbf{Groupe :} & \texttt{g100} \\[0.2cm]
+      \textbf{Cloud utilisé :} & Google Cloud Platform (GCP) -- Région \texttt{europe-west9} (Paris) \\[0.2cm]
+      \textbf{Poste de travail :} & Fedora 44 (\texttt{x86\_64}) \\[0.2cm]
+      \textbf{Dépôt GitHub :} & \url{https://github.com/MRTDS224/IaC} \\[0.2cm]
+      \textbf{Date :} & 27 novembre 2026 \\
+    \end{tabular}
+  \end{center}
+
+  \vfill
+  \begin{center}
+    {\small\textcolor{slate}{Année universitaire 2026--2027}}
+  \end{center}
+\end{titlepage}
+\pagenumbering{arabic}
+
+% ==================== SECTION 1 ====================
+\section{Contexte et choix de l'environnement}
+
+L'objectif de cette première partie du TP2 est de déployer, modifier puis détruire une machine virtuelle Linux accessible uniquement en SSH depuis mon poste, en décrivant toute l'infrastructure avec Terraform.
+
+Les fichiers fournis au départ couvraient Azure et AWS. Comme je disposais déjà d'un compte Google Cloud Platform actif, j'ai adapté la base du TP pour GCP afin de reproduire exactement la même architecture et les mêmes étapes, en utilisant le provider officiel \texttt{hashicorp/google} (\texttt{v6.50.0}) depuis mon poste sous Fedora 44.
+
+\begin{table}[H]
+  \centering
+  \small
+  \begin{tabular}{ll}
+    \toprule
+    \textbf{Paramètre} & \textbf{Valeur retenue} \\
+    \midrule
+    Projet GCP & \texttt{project-fa4171ac-30e3-43a2-b40} \\
+    Région / Zone & \texttt{europe-west9} (Paris) / \texttt{europe-west9-a} \\
+    Type de VM & \texttt{e2-micro} (2 vCPU, 1 Go de RAM) -- Ubuntu 24.04 LTS \\
+    Réseau & VPC personnalisé (\texttt{10.0.1.0/24}), pare-feu SSH restreint à \texttt{196.200.133.184/32} \\
+    Identifiant du groupe & \texttt{g100} (préfixe \texttt{tp2-g100}) \\
+    \bottomrule
+  \end{tabular}
+  \caption{Paramètres de déploiement utilisés sur GCP.}
+\end{table}
+
+% ==================== SECTION 2 ====================
+\section{Étapes 1 et 2 : préparation, authentification et initialisation}
+
+Dans un premier temps, j'ai installé Google Cloud CLI (\texttt{google-cloud-cli}) sur Fedora via \texttt{dnf} à partir du dépôt RPM officiel de Google, puis je me suis authentifié :
+\begin{itemize}[noitemsep, topsep=2pt]
+  \item \texttt{gcloud auth login} et \texttt{gcloud config set project project-fa4171ac-30e3-43a2-b40} pour lier la CLI au projet ;
+  \item \texttt{gcloud auth application-default login} et \texttt{set-quota-project} pour générer les identifiants ADC locaux utilisés automatiquement par Terraform, sans avoir à manipuler de fichier de clé JSON dans le dépôt ;
+  \item génération de la paire de clés SSH (\texttt{\textasciitilde/.ssh/id\_rsa.pub}) et récupération de l'IP publique (\texttt{196.200.133.184}).
+\end{itemize}
+
+J'ai ensuite préparé mon dossier de travail \texttt{mon\_tp2/gcp/}, vérifié la présence du \texttt{.gitignore} (qui exclut \texttt{.terraform/}, \texttt{*.tfstate}, \texttt{*.plan} et \texttt{*.json}), complété \texttt{terraform.tfvars}, puis lancé \texttt{terraform init} et \texttt{terraform validate}.
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=0.76\textwidth]{"../screenshots/tp2_partie1/Screenshot From 2026-11-27 13-12-37.png"}
+  \caption{Initialisation du provider \texttt{hashicorp/google} et validation de la configuration.}
+\end{figure}
+
+% ==================== SECTION 3 ====================
+\section{Étapes 3 et 4 : configuration du réseau et de la machine virtuelle}
+
+\subsection{Réseau et pare-feu (\texttt{network.tf})}
+Le VPC personnalisé (\texttt{vpc-tp2-g100}, \texttt{auto\_create\_subnetworks = false}) et le sous-réseau \texttt{10.0.1.0/24} (\texttt{snet-tp2-g100}) étant définis, j'ai ajouté la règle de pare-feu \texttt{google\_compute\_firewall.ssh} (\texttt{fw-ssh-tp2-g100}) en entrée (\texttt{INGRESS}, priorité 100) autorisant uniquement TCP/22 depuis \texttt{local.ssh\_cidr} vers les instances portant le tag réseau \texttt{ssh-tp2-g100}. Contrairement à AWS, GCP fournit par défaut la route vers Internet et autorise le trafic sortant (\texttt{egress}).
+
+Lors du formatage avec \texttt{terraform fmt}, une erreur de syntaxe m'a signalé un guillemet fermant oublié sur le nom de la règle de pare-feu ; une fois corrigé, \texttt{terraform validate} est passé sans erreur.
+
+\subsection{Adresse IP statique et instance Compute Engine (\texttt{vm.tf} et \texttt{outputs.tf})}
+À partir de la source de données \texttt{data.google\_compute\_image.ubuntu} (famille \texttt{ubuntu-2404-lts-amd64}), j'ai complété \texttt{vm.tf} avec deux ressources :
+\begin{itemize}[noitemsep, topsep=2pt]
+  \item \texttt{google\_compute\_address.pip} (\texttt{pip-tp2-g100}) : IP externe statique dans \texttt{europe-west9} ;
+  \item \texttt{google\_compute\_instance.vm} (\texttt{vam-tp2-g100}) : VM \texttt{e2-micro} rattachée au sous-réseau, au tag réseau \texttt{ssh-tp2-g100} et à l'IP statique via \texttt{access\_config}, avec injection de ma clé publique SSH pour l'utilisateur \texttt{azureuser} dans le bloc \texttt{metadata.ssh-keys}.
+\end{itemize}
+J'ai enfin décommenté la sortie \texttt{public\_ip} dans \texttt{outputs.tf} et revalidé la configuration avec \texttt{terraform fmt} et \texttt{terraform validate}.
+
+% ==================== SECTION 4 ====================
+\section{Étape 5 : déploiement, connexion SSH et observations}
+
+J'ai généré le plan avec \texttt{terraform plan -out tp2.plan} puis appliqué les changements via \texttt{terraform apply tp2.plan}. Le déploiement s'est terminé avec succès et Terraform a renvoyé l'adresse publique \texttt{34.155.120.146}.
+
+\begin{figure}[H]
+  \centering
+  \begin{subfigure}[b]{0.49\textwidth}
+    \includegraphics[width=\textwidth]{"../screenshots/tp2_partie1/Screenshot From 2026-11-27 13-14-33.png"}
+    \caption{\texttt{terraform apply tp2.plan} (5 ressources créées).}
+  \end{subfigure}
+  \hfill
+  \begin{subfigure}[b]{0.49\textwidth}
+    \includegraphics[width=\textwidth]{"../screenshots/tp2_partie1/Screenshot From 2026-11-27 13-16-02.png"}
+    \caption{Connexion SSH sur \texttt{34.155.120.146} (Ubuntu 24.04).}
+  \end{subfigure}
+  \caption{Déploiement de l'infrastructure et accès SSH à la VM.}
+\end{figure}
+
+La connexion via \texttt{ssh azureuser@\$(terraform output -raw public\_ip)} a fonctionné directement sur Ubuntu 24.04.5 LTS, avec l'adresse privée \texttt{10.0.1.2} attribuée dans le sous-réseau \texttt{10.0.1.0/24}. J'ai également vérifié les ressources créées dans la console Google Cloud : l'instance en cours d'exécution, les étiquettes par défaut (\texttt{cours: iac}, \texttt{tp: tp2}, \texttt{groupe: g100}), l'IP statique externe et la règle de pare-feu.
+
+\begin{figure}[H]
+  \centering
+  \begin{subfigure}[b]{0.49\textwidth}
+    \includegraphics[width=\textwidth]{"../screenshots/tp2_partie1/Screenshot From 2026-11-27 13-27-04.png"}
+    \caption{Instance Compute Engine dans \texttt{europe-west9-a}.}
+  \end{subfigure}
+  \hfill
+  \begin{subfigure}[b]{0.49\textwidth}
+    \includegraphics[width=\textwidth]{"../screenshots/tp2_partie1/Screenshot From 2026-11-27 13-29-28.png"}
+    \caption{Règle de pare-feu \texttt{fw-ssh-tp2-g100} (TCP/22).}
+  \end{subfigure}
+  \caption{Vérification des ressources dans la console GCP.}
+\end{figure}
+
+\subsection*{Réponses aux questions d'observation (Étape 5)}
+\begin{enumerate}[noitemsep, topsep=2pt]
+  \item \textbf{Nombre de ressources annoncées :} le plan annonce \textbf{5 ressources à créer} (\texttt{google\_compute\_network.vpc}, \texttt{google\_compute\_subnetwork.subnet}, \texttt{google\_compute\_firewall.ssh}, \texttt{google\_compute\_address.pip} et \texttt{google\_compute\_instance.vm}). La source de données \texttt{data.google\_compute\_image.ubuntu} est seulement lue et n'est pas comptée comme ressource gérée.
+  \item \textbf{Ordre de création :} Terraform construit un graphe de dépendances et parallélise ce qui est indépendant. Il crée d'abord le VPC (\texttt{vpc}, 13 s) et l'IP statique (\texttt{pip}, 17 s) en parallèle ; dès que le VPC existe, il crée le sous-réseau (\texttt{subnet}, 23 s) et la règle de pare-feu (\texttt{firewall}, 12 s) en parallèle ; enfin, une fois l'IP et le sous-réseau prêts, il crée la VM (\texttt{vm}, 18 s) en dernier.
+  \item \textbf{Nouveaux fichiers apparus :} \texttt{.terraform/} (binaire du provider) et \texttt{.terraform.lock.hcl} (verrouillage de version) lors du \texttt{init}, \texttt{tp2.plan} lors du \texttt{plan}, puis \texttt{terraform.tfstate} (état courant de l'infrastructure) lors de l'\texttt{apply} (suivi de \texttt{terraform.tfstate.backup} après une mise à jour ou destruction). Seul \texttt{.terraform.lock.hcl} doit être versionné dans Git.
+\end{enumerate}
+
+% ==================== SECTION 5 ====================
+\section{Étape 6 : modification, destruction et question de réflexion}
+
+\subsection*{1. Ajout d'une étiquette (\texttt{labels}) et changement de \texttt{admin\_username}}
+J'ai d'abord ajouté le label \texttt{env = "dev"} dans le bloc \texttt{labels} de la VM puis lancé \texttt{terraform plan} : Terraform affiche le symbole \textbf{\texttt{\textasciitilde}} (\textit{update in-place}), indiquant une mise à jour à chaud sans recréer la machine.
+
+J'ai ensuite testé la modification de \texttt{admin\_username} dans \texttt{terraform.tfvars} sans l'appliquer. Sur GCP, les clés SSH passent par le champ \texttt{metadata.ssh-keys}, qui est synchronisé dynamiquement par l'agent invité : Terraform propose donc là aussi une modification sur place (\textbf{\texttt{\textasciitilde}}), contrairement à Azure (où \texttt{admin\_username} force un remplacement \texttt{-/+}) et AWS (où \texttt{user\_data\_replace\_on\_change = true} déclenche une recréation). J'ai ensuite remis \texttt{admin\_username} à sa valeur initiale.
+
+\begin{figure}[H]
+  \centering
+  \begin{subfigure}[b]{0.49\textwidth}
+    \includegraphics[width=\textwidth]{"../screenshots/tp2_partie1/Screenshot From 2026-11-27 13-39-00.png"}
+    \caption{\texttt{terraform plan} : mise à jour sur place (\texttt{\textasciitilde}).}
+  \end{subfigure}
+  \hfill
+  \begin{subfigure}[b]{0.49\textwidth}
+    \includegraphics[width=\textwidth]{"../screenshots/tp2_partie1/Screenshot From 2026-11-27 13-39-23.png"}
+    \caption{\texttt{terraform destroy} : 5 ressources détruites.}
+  \end{subfigure}
+  \caption{Test de modification (\texttt{labels} / \texttt{metadata}) et destruction complète de l'infrastructure.}
+\end{figure}
+
+\subsection*{2. Destruction complète (\texttt{terraform destroy})}
+En fin de manipulation, j'ai lancé \texttt{terraform destroy}. Terraform a supprimé les 5 ressources dans l'ordre inverse des dépendances : la VM en premier (1 min 02 s), puis l'IP statique, le sous-réseau et la règle de pare-feu (11 s), et enfin le VPC (32 s). J'ai vérifié qu'aucune ressource (notamment l'IP statique) ne restait active dans la console GCP.
+
+\subsection*{3. Question de réflexion : deux \texttt{terraform apply} simultanés avec états locaux}
+Si deux membres du groupe lancent \texttt{terraform apply} en même temps, chacun avec son propre fichier \texttt{terraform.tfstate} local, aucun ne connaît les actions de l'autre. Plusieurs problèmes surviennent :
+\begin{itemize}[noitemsep, topsep=2pt]
+  \item \textbf{Conflits de création :} avec des noms identiques (comme \texttt{vpc-tp2-g100}), le premier crée la ressource et le second reçoit une erreur de l'API cloud (\textit{already exists}), laissant un déploiement à moitié appliqué ;
+  \item \textbf{Dérive d'état (\textit{state drift}) et doublons :} si certaines ressources ont des noms uniques ou sont modifiées en parallèle, elles se retrouvent dupliquées ou écrasées, et les deux fichiers d'état deviennent incohérents avec la réalité du cloud ;
+  \item \textbf{Risque à la suppression :} un \texttt{destroy} ou un \texttt{apply} ultérieur d'un membre risque de casser ou supprimer ce que l'autre utilise.
+\end{itemize}
+En équipe, on évite cette situation en stockant l'état dans un \textbf{backend distant partagé} (par exemple un bucket Google Cloud Storage) qui assure aussi le \textbf{verrouillage d'état} (\textit{state locking}) pendant toute opération d'écriture.
+
+\end{document}

@@ -1,0 +1,214 @@
+\documentclass[10pt,a4paper]{article}
+
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage[french]{babel}
+\usepackage{geometry}
+\usepackage{graphicx}
+\usepackage{xcolor}
+\usepackage{hyperref}
+\usepackage{booktabs}
+\usepackage{fancyhdr}
+\usepackage{float}
+\usepackage{subcaption}
+\usepackage{titlesec}
+\usepackage{parskip}
+\usepackage{enumitem}
+
+\geometry{top=1.8cm, bottom=1.8cm, left=1.8cm, right=1.8cm}
+\emergencystretch=2em
+
+\definecolor{inptblue}{HTML}{0B3D91}
+\definecolor{slate}{HTML}{334155}
+
+\hypersetup{
+  colorlinks=true,
+  linkcolor=inptblue,
+  urlcolor=inptblue,
+  plainpages=false
+}
+
+\titleformat{\section}{\large\bfseries\color{inptblue}}{\thesection.}{0.5em}{}[\titlerule]
+\titleformat{\subsection}{\normalsize\bfseries\color{slate}}{\thesubsection}{0.5em}{}
+\titlespacing*{\section}{0pt}{9pt}{4pt}
+\titlespacing*{\subsection}{0pt}{6pt}{2pt}
+
+\pagestyle{fancy}
+\fancyhf{}
+\lhead{\small\textcolor{slate}{Infrastructure as Code}}
+\rhead{\small\textcolor{slate}{TP2 (Partie 2) -- Modules et état distant sur GCP}}
+\cfoot{\small\thepage}
+\renewcommand{\headrulewidth}{0.4pt}
+
+\begin{document}
+
+% ==================== PAGE DE GARDE ====================
+\pagenumbering{roman}
+\begin{titlepage}
+  \noindent
+  \begin{minipage}{0.45\textwidth}
+    \includegraphics[height=2.1cm]{logos/INPT.png}
+  \end{minipage}
+  \hfill
+  \begin{minipage}{0.45\textwidth}
+    \raggedleft
+    \includegraphics[height=2.1cm]{logos/Logo_ANRT_NV.jpg}
+  \end{minipage}
+
+  \vspace{2.2cm}
+
+  \begin{center}
+    {\large\textsc{Institut National des Postes et Télécommunications}}\\[0.3cm]
+    {\normalsize Filière Sciences des données -- Infrastructure as Code}
+
+    \vspace{1.5cm}
+    \rule{\textwidth}{1.2pt}\\[0.5cm]
+    {\LARGE\bfseries\color{inptblue} Compte-rendu du TP2 -- Partie 2}\\[0.35cm]
+    {\Large Modules Terraform, état distant, verrouillage et détection de dérive (Google Cloud Platform)}\\[0.35cm]
+    \rule{\textwidth}{1.2pt}
+
+    \vspace{1.6cm}
+
+    \begin{tabular}{rl}
+      \textbf{Réalisé par :} & Diallo Mamadou Tahirou \& Compaoré Moustapha \\[0.2cm]
+      \textbf{Groupe :} & \texttt{g100} \\[0.2cm]
+      \textbf{Cloud utilisé :} & Google Cloud Platform (GCP) -- Région \texttt{europe-west9} (Paris) \\[0.2cm]
+      \textbf{Poste de travail :} & Fedora 44 (\texttt{x86\_64}) -- Terraform \texttt{1.17.2} \\[0.2cm]
+      \textbf{Dépôt GitHub :} & \url{https://github.com/MRTDS224/IaC} \\[0.2cm]
+      \textbf{Date :} & 4 décembre 2026 \\
+    \end{tabular}
+  \end{center}
+
+  \vfill
+  \begin{center}
+    {\small\textcolor{slate}{Année universitaire 2026--2027}}
+  \end{center}
+\end{titlepage}
+\pagenumbering{arabic}
+
+% ==================== SECTION 1 ====================
+\section{Point de départ et création du stockage d'état (Étapes 0 à 2)}
+
+Dans la continuité de la partie 1 réalisée sur Google Cloud Platform, l'objectif de cette seconde partie est de rendre notre infrastructure exploitable en équipe : stocker l'état Terraform à distance avec verrouillage, factoriser le code en modules réutilisables sans recréer les ressources existantes, puis déployer un second environnement (\texttt{test}) à partir des mêmes modules.
+
+Nous avons commencé par redéployer l'infrastructure de la séance précédente (5 ressources créées, IP publique \texttt{34.155.69.44}) et vérifier l'accès SSH sur Ubuntu 24.04.5 LTS.
+
+\subsection*{Stockage de l'état sur Cloud Storage et migration}
+Pour héberger l'état en dehors de Terraform (afin qu'il survive à \texttt{terraform destroy}), nous avons exécuté le script \texttt{scripts/creer-stockage-etat.sh g100}. Celui-ci active l'API Cloud Storage et crée le bucket \texttt{tfstate-g100-project-fa4171ac-30e3-43a2-b40} dans \texttt{europe-west9} avec accès uniforme IAM, blocage de tout accès public (\texttt{--public-access-prevention}) et versionnement activé.
+
+Nous avons ensuite ajouté \texttt{backend.tf} (backend \texttt{"gcs"}, \texttt{prefix = "dev"}) et lancé \texttt{terraform init -migrate-state}. Après confirmation (\texttt{yes}), l'état local a été copié dans \texttt{dev/default.tfstate}. Nous avons vérifié avec \texttt{terraform state list} que nos 5 ressources gérées (plus la source de données \texttt{data.google\_compute\_image.ubuntu}) étaient bien présentes, supprimé les anciens fichiers \texttt{terraform.tfstate*} locaux, puis confirmé qu'un \texttt{terraform plan} n'annonçait aucun changement.
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=0.78\textwidth]{"../screenshots/tp2_partie2/Screenshot From 2026-12-04 11-58-41.png"}
+  \caption{Création du bucket GCS par script et migration de l'état local vers le backend \texttt{gcs}.}
+\end{figure}
+
+% ==================== SECTION 2 ====================
+\section{Découpage en modules et refactoring sans recréation (Étape 3)}
+
+Nous avons réorganisé le dossier en deux modules locaux (\texttt{modules/network} et \texttt{modules/vm}) appelés depuis \texttt{envs/dev/main.tf}, en laissant le bloc \texttt{provider "google"} et ses \texttt{default\_labels} dans l'environnement :
+
+\begin{table}[H]
+  \centering
+  \footnotesize
+  \begin{tabular}{@{}lp{4.3cm}p{5.4cm}p{3.0cm}@{}}
+    \toprule
+    \textbf{Module} & \textbf{Ressources déplacées} & \textbf{Entrées principales} & \textbf{Sorties} \\
+    \midrule
+    \texttt{network} & VPC, sous-réseau, règle pare-feu SSH & \texttt{prefix}, \texttt{region}, \texttt{subnet\_cidr}, \texttt{allowed\_ssh\_ip} & \texttt{subnet\_id}, \texttt{ssh\_tag} \\
+    \texttt{vm} & Image Ubuntu (\texttt{data}), IP statique, VM & \texttt{prefix}, \texttt{region}, \texttt{zone}, \texttt{subnet\_id}, \texttt{ssh\_tag}, \texttt{ssh\_public\_key} & \texttt{public\_ip} \\
+    \bottomrule
+  \end{tabular}
+  \caption{Interface des modules \texttt{network} et \texttt{vm} sur GCP.}
+\end{table}
+
+Pour que Terraform reconnaisse les ressources existantes sous leurs nouvelles adresses sans les détruire ni les recréer, nous avons écrit 5 blocs \texttt{moved} dans \texttt{envs/dev/moved.tf} (un par ressource gérée ; la source de données \texttt{google\_compute\_image} n'en a pas besoin). Le module \texttt{vm} reçoit directement le contenu de la clé publique via \texttt{file("\textasciitilde/.ssh/id\_rsa.pub")} lu côté environnement.
+
+Lors de la première validation, nous avons corrigé une redéfinition de \texttt{local.prefix} dans \texttt{envs/dev/variables.tf} ainsi qu'une faute de frappe sur le nom de ressource du pare-feu dans \texttt{modules/network/main.tf}. Une fois corrigé, \texttt{terraform plan} a listé les 5 déplacements (\textit{has moved to}) et affiché \texttt{Plan: 0 to add, 0 to change, 0 to destroy.} Nous avons alors lancé \texttt{terraform apply} pour enregistrer les nouvelles adresses dans l'état distant.
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=0.76\textwidth]{"../screenshots/tp2_partie2/Screenshot From 2026-12-04 12-01-41.png"}
+  \caption{Plan vide après ajout des 5 blocs \texttt{moved} : aucune ressource recréée.}
+\end{figure}
+
+% ==================== SECTION 3 ====================
+\section{Déploiement de l'environnement \texttt{test} (Étape 4)}
+
+À partir d'une copie de \texttt{envs/dev} vers \texttt{envs/test}, nous avons supprimé \texttt{moved.tf} et surtout le dossier \texttt{.terraform/} (afin d'éviter que Terraform ne propose de migrer l'état de \texttt{dev} vers \texttt{test}), puis adapté trois éléments :
+\begin{itemize}[noitemsep, topsep=2pt]
+  \item \texttt{backend.tf} : \texttt{prefix = "test"} (l'état est stocké dans \texttt{test/default.tfstate}, indépendant de \texttt{dev}) ;
+  \item \texttt{main.tf} : \texttt{labels = \{ env = "test" \}} ;
+  \item \texttt{terraform.tfvars} : \texttt{prefix = "tp2-g100-test"} et \texttt{subnet\_cidr = "10.1.0.0/24"}.
+\end{itemize}
+
+Après \texttt{terraform init}, \texttt{terraform plan -out test.plan} et \texttt{terraform apply test.plan}, les 5 ressources de \texttt{test} ont été créées en parallèle de \texttt{dev} avec l'IP publique \texttt{34.155.117.49}. Les deux environnements coexistent dans GCP (deux VPC et deux VMs) avec deux états séparés dans le même bucket GCS.
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=0.78\textwidth]{"../screenshots/tp2_partie2/Screenshot From 2026-12-04 12-07-22.png"}
+  \caption{Création des 5 ressources de l'environnement \texttt{test} à partir des mêmes modules.}
+\end{figure}
+
+% ==================== SECTION 4 ====================
+\section{Verrouillage de l'état distant (Étape 5)}
+
+Pour tester le verrouillage natif du backend \texttt{gcs}, nous avons ouvert deux terminaux dans \texttt{envs/dev} :
+\begin{enumerate}[noitemsep, topsep=2pt]
+  \item dans le premier terminal, nous avons lancé \texttt{terraform apply} avec l'option \nolinkurl{-replace=module.vm.google_compute_instance.vm} en laissant la demande de confirmation ouverte ;
+  \item pendant ce temps, dans le second terminal, \texttt{terraform plan} a été bloqué avec l'erreur \texttt{Error acquiring the state lock} (erreur HTTP 412 \texttt{conditionNotMet} sur \nolinkurl{gs://tfstate-g100-project-fa4171ac-30e3-43a2-b40/dev/default.tflock}). Le message indique clairement le détenteur du verrou (\texttt{mrtds@fedora}), son identifiant (\texttt{1796386256904364}) et l'opération en cours (\texttt{OperationTypeApply}) ;
+  \item dès que nous avons répondu \texttt{no} dans le premier terminal, le verrou a été libéré et le \texttt{terraform plan} du second terminal s'est exécuté normalement.
+\end{enumerate}
+
+\begin{figure}[H]
+  \centering
+  \begin{subfigure}[b]{0.49\textwidth}
+    \includegraphics[width=\textwidth]{"../screenshots/tp2_partie2/Screenshot From 2026-12-04 12-12-35.png"}
+    \caption{Refus d'acquisition du verrou pendant l'\texttt{apply}.}
+  \end{subfigure}
+  \hfill
+  \begin{subfigure}[b]{0.49\textwidth}
+    \includegraphics[width=\textwidth]{"../screenshots/tp2_partie2/Screenshot From 2026-12-04 12-12-59.png"}
+    \caption{Libération du verrou après \texttt{no} : le \texttt{plan} passe.}
+  \end{subfigure}
+  \caption{Test du verrouillage d'état sur le backend GCS.}
+\end{figure}
+
+\subsection*{Réponse à la question (Étape 5) : danger de \texttt{terraform force-unlock}}
+Il ne faut jamais utiliser \texttt{terraform force-unlock} pendant qu'un collègue travaille, car cela supprime la protection qui empêche deux écritures simultanées sur le même état. Si une seconde commande démarre pendant que la première modifie les ressources dans GCP, les deux processus risquent de se marcher dessus : ressources créées ou supprimées à moitié, écrasement des modifications de l'autre et corruption du fichier \texttt{default.tfstate}. \texttt{force-unlock} ne doit servir qu'après un crash avéré (machine coupée, pipeline interrompu) et uniquement après avoir vérifié qu'aucun processus Terraform ne tourne encore.
+
+% ==================== SECTION 5 ====================
+\section{Détection de dérive et destruction finale (Étape 6)}
+
+Nous avons simulé une intervention manuelle hors Terraform en modifiant la règle de pare-feu \texttt{fw-ssh-tp2-g100} dans la console GCP pour ouvrir le port 22 à tout Internet (\texttt{0.0.0.0/0}).
+
+En lançant \texttt{terraform plan -refresh-only} dans \texttt{envs/dev}, Terraform a immédiatement repéré l'écart sur \texttt{module.network.google\_compute\_firewall.ssh} : \texttt{source\_ranges} était passé de \texttt{196.200.133.184/32} à \texttt{0.0.0.0/0}. Un \texttt{terraform apply} a ensuite corrigé la règle en 23 secondes en la ramenant exactement à l'état déclaré dans le code.
+
+\begin{figure}[H]
+  \centering
+  \begin{subfigure}[b]{0.49\textwidth}
+    \includegraphics[width=\textwidth]{"../screenshots/tp2_partie2/Screenshot From 2026-12-04 12-17-07.png"}
+    \caption{Dérive détectée par \texttt{terraform plan -refresh-only}.}
+  \end{subfigure}
+  \hfill
+  \begin{subfigure}[b]{0.49\textwidth}
+    \includegraphics[width=\textwidth]{"../screenshots/tp2_partie2/Screenshot From 2026-12-04 12-17-58.png"}
+    \caption{Remise en conformité par \texttt{terraform apply}.}
+  \end{subfigure}
+  \caption{Détection et correction automatique d'une dérive manuelle sur le pare-feu SSH.}
+\end{figure}
+
+\subsection*{Réponse à la question (Étape 6) : impact d'une dérive non détectée}
+Si la règle était restée ouverte à \texttt{0.0.0.0/0} jusqu'à la prochaine exécution de Terraform, la machine virtuelle serait restée exposée sur le port 22 à tout Internet pendant tout cet intervalle (scans automatisés, tentatives d'intrusion), alors que le dépôt Git laisserait croire à tort que l'accès est restreint à notre IP. Terraform n'étant pas un agent actif en continu, il ne détecte une dérive qu'au moment où on le lance : en production, on limite ce risque en interdisant les modifications manuelles (droits IAM) et en planifiant des \texttt{plan} automatiques périodiques en CI/CD.
+
+\subsection*{Destruction des environnements}
+En fin de séance, nous avons détruit \texttt{envs/test} (5 ressources détruites) puis \texttt{envs/dev} (5 ressources détruites) avec \texttt{terraform destroy}, tout en conservant le bucket GCS \texttt{tfstate-g100-project-fa4171ac-30e3-43a2-b40} pour la suite du cours.
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=0.76\textwidth]{"../screenshots/tp2_partie2/Screenshot From 2026-12-04 12-22-13.png"}
+  \caption{Destruction complète des 5 ressources de \texttt{envs/dev} (après celle de \texttt{envs/test}).}
+\end{figure}
+
+\end{document}

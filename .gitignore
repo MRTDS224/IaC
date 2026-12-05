@@ -1,0 +1,22 @@
+# Terraform
+.terraform/
+*.tfstate
+*.tfstate.*
+*.plan
+crash.log
+*.tfvars.bak
+
+# Clés de compte de service GCP / secrets
+*.json
+*.pem
+*.key
+id_rsa
+
+# Fichiers temporaires LaTeX
+*.aux
+*.log
+*.out
+*.toc
+*.fls
+*.fdb_latexmk
+*.synctex.gz

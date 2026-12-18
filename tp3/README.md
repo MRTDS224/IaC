@@ -6,7 +6,7 @@ Configuration idempotente de notre VM Ubuntu 24.04 déployée sur **Google Cloud
 
 ```text
 tp3/
-├── partie1/
+├── ansible/
 │   ├── ansible.cfg
 │   ├── site.yml                     # Playbook : configuration de base + PostgreSQL
 │   ├── inventory/
@@ -21,9 +21,9 @@ tp3/
     └── partie1/                     # Captures d'écran partie 1
 ```
 
-## Utilisation (Partie 1)
+## Utilisation
 
-Depuis `tp3/partie1/` (une fois la VM `dev` du TP2 déployée) :
+Depuis `tp3/ansible/` (une fois la VM `dev` du TP2 déployée) :
 
 ```bash
 # Générer l'inventaire depuis l'état Terraform de dev

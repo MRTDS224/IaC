@@ -10,4 +10,4 @@ Travaux pratiques du module **Infrastructure as Code** (INPT -- Filière Science
 | Dossier | Thème |
 | --- | --- |
 | [`tp2/`](tp2/) | Déploiement d'une VM Ubuntu sur GCP avec Terraform, état distant (GCS), modules (`network`, `vm`) et environnements `dev` / `test` |
-| [`tp3/`](tp3/) | Configuration automatisée de la VM GCP avec Ansible (comptes, `sudo`, pare-feu `ufw`, PostgreSQL, idempotence) |
+| [`tp3/`](tp3/) | Rôles Ansible (`common`, `postgres`, `app`), chiffrement Ansible Vault, tableau de bord Streamlit et déploiement complet en une commande (`deployer.sh`) |

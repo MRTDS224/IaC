@@ -1,0 +1,163 @@
+\documentclass[10pt,a4paper]{article}
+
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage[french]{babel}
+\usepackage{geometry}
+\usepackage{graphicx}
+\usepackage{xcolor}
+\usepackage{hyperref}
+\usepackage{booktabs}
+\usepackage{fancyhdr}
+\usepackage{float}
+\usepackage{subcaption}
+\usepackage{titlesec}
+\usepackage{parskip}
+\usepackage{enumitem}
+
+\geometry{top=1.8cm, bottom=1.8cm, left=1.8cm, right=1.8cm}
+\emergencystretch=2em
+
+\definecolor{inptblue}{HTML}{0B3D91}
+\definecolor{slate}{HTML}{334155}
+
+\hypersetup{
+  colorlinks=true,
+  linkcolor=inptblue,
+  urlcolor=inptblue,
+  plainpages=false
+}
+
+\titleformat{\section}{\large\bfseries\color{inptblue}}{\thesection.}{0.5em}{}[\titlerule]
+\titleformat{\subsection}{\normalsize\bfseries\color{slate}}{\thesubsection}{0.5em}{}
+\titlespacing*{\section}{0pt}{9pt}{4pt}
+\titlespacing*{\subsection}{0pt}{6pt}{2pt}
+
+\pagestyle{fancy}
+\fancyhf{}
+\lhead{\small\textcolor{slate}{Infrastructure as Code}}
+\rhead{\small\textcolor{slate}{TP3 (Partie 2) -- Rôles Ansible, Vault et déploiement complet}}
+\cfoot{\small\thepage}
+\renewcommand{\headrulewidth}{0.4pt}
+
+\begin{document}
+
+% ==================== PAGE DE GARDE ====================
+\pagenumbering{roman}
+\begin{titlepage}
+  \noindent
+  \begin{minipage}{0.45\textwidth}
+    \includegraphics[height=2.1cm]{logos/INPT.png}
+  \end{minipage}
+  \hfill
+  \begin{minipage}{0.45\textwidth}
+    \raggedleft
+    \includegraphics[height=2.1cm]{logos/Logo_ANRT_NV.jpg}
+  \end{minipage}
+
+  \vspace{2.2cm}
+
+  \begin{center}
+    {\large\textsc{Institut National des Postes et Télécommunications}}\\[0.3cm]
+    {\normalsize Filière Sciences des données -- Infrastructure as Code}
+
+    \vspace{1.5cm}
+    \rule{\textwidth}{1.2pt}\\[0.5cm]
+    {\LARGE\bfseries\color{inptblue} Compte-rendu du TP3 -- Partie 2}\\[0.35cm]
+    {\Large Rôles Ansible, chiffrement avec Vault, tableau de bord Streamlit et redéploiement en une commande}\\[0.35cm]
+    \rule{\textwidth}{1.2pt}
+
+    \vspace{1.6cm}
+
+    \begin{tabular}{rl}
+      \textbf{Réalisé par :} & Diallo Mamadou Tahirou \& Compaoré Moustapha \\[0.2cm]
+      \textbf{Groupe :} & \texttt{g100} \\[0.2cm]
+      \textbf{Cible :} & VM Ubuntu 24.04 LTS sur GCP (\texttt{vam-tp2-g100}, \texttt{europe-west9-a}) \\[0.2cm]
+      \textbf{Stack déployée :} & Terraform (GCP + GCS) + Ansible (rôles \texttt{common}, \texttt{postgres}, \texttt{app}) + Streamlit \\[0.2cm]
+      \textbf{Dépôt GitHub :} & \url{https://github.com/MRTDS224/IaC} \\[0.2cm]
+      \textbf{Date :} & 18 décembre 2026 \\
+    \end{tabular}
+  \end{center}
+
+  \vfill
+  \begin{center}
+    {\small\textcolor{slate}{Année universitaire 2026--2027}}
+  \end{center}
+\end{titlepage}
+\pagenumbering{arabic}
+
+% ==================== SECTION 1 ====================
+\section{Création des rôles et refactoring sans changement (Étapes 1 et 2)}
+
+Dans cette seconde partie du TP3, nous avons transformé le playbook monolithique de la partie 1 en trois rôles Ansible réutilisables (\texttt{common}, \texttt{postgres} et \texttt{app}), chiffré les secrets avec Ansible Vault, déployé un tableau de bord Streamlit connecté à PostgreSQL et automatisé la reconstruction complète de la VM en une seule commande.
+
+Après avoir initialisé les trois rôles avec \texttt{ansible-galaxy role init} et mis à jour \texttt{scripts/generer-inventaire.sh}, notre inventaire place désormais \texttt{vam-tp2-g100} dans les deux groupes \texttt{db} et \texttt{app}. Nous avons déplacé les tâches, handlers et templates existants dans \texttt{roles/common/} et \texttt{roles/postgres/} en préfixant toutes les variables par le nom de leur rôle (\texttt{common\_*}, \texttt{postgres\_*}) et en séparant les valeurs par défaut (\texttt{defaults/main.yml}) des valeurs propres au groupe (\texttt{inventory/group\_vars/all/vars.yml}).
+
+Après correction d'un double marqueur YAML (\texttt{---}) généré par \texttt{ansible-galaxy}, l'exécution de \texttt{ansible-playbook site.yml} a renvoyé \texttt{ok=15 changed=0}, prouvant que la réorganisation en rôles n'a modifié aucun état sur la machine.
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=0.76\textwidth]{"../screenshots/partie2/Screenshot From 2026-12-18 11-37-51.png"}
+  \caption{\texttt{PLAY RECAP} à \texttt{changed=0} après découpage du playbook en rôles.}
+\end{figure}
+
+% ==================== SECTION 2 ====================
+\section{Chiffrement du mot de passe avec Ansible Vault (Étape 3)}
+
+Pour ne plus stocker le mot de passe PostgreSQL en clair dans Git, nous avons créé \texttt{inventory/group\_vars/all/vault.yml} contenant \texttt{vault\_db\_password}, référencé depuis \texttt{vars.yml} pour les deux rôles \texttt{postgres} et \texttt{app} (\texttt{postgres\_db\_password} et \texttt{app\_db\_password}).
+
+Le mot de passe maître de Vault a été placé hors du dépôt dans \texttt{\textasciitilde/.vault\_pass\_tp3} (\texttt{chmod 600}), déclaré dans \texttt{ansible.cfg} via \texttt{vault\_password\_file}, et exclu de Git (\texttt{.vault\_pass*} dans \texttt{.gitignore}). Après chiffrement via \texttt{ansible-vault encrypt}, nous avons supprimé les anciens fichiers \texttt{all.yml} et \texttt{db.yml} et vérifié que \texttt{ansible-playbook site.yml} déchiffre le secret automatiquement en restant à \texttt{changed=0}.
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=0.82\textwidth]{"../screenshots/partie2/Screenshot From 2026-12-18 11-43-12.png"}
+  \caption{Chiffrement de \texttt{vault.yml} (\texttt{\$ANSIBLE\_VAULT;1.1;AES256}) et vérification avec \texttt{ansible-vault view}.}
+\end{figure}
+
+% ==================== SECTION 3 ====================
+\section{Rôle \texttt{app}, chargement des données et tableau de bord (Étapes 4 et 5)}
+
+Nous avons ensuite écrit le rôle \texttt{app} pour déployer l'application Streamlit de manière reproductible et sécurisée :
+\begin{itemize}[noitemsep, topsep=2pt]
+  \item installation de \texttt{python3-venv}, création du compte système \texttt{tp3app} (sans shell de connexion) et du répertoire \texttt{/opt/tp3-app} ;
+  \item création d'un environnement virtuel Python contenant \texttt{streamlit==1.67.0} et \texttt{psycopg[binary]==3.3.8}, puis copie de \texttt{app.py} ;
+  \item génération du fichier \texttt{/etc/tp3-app.env} (\texttt{mode 0600}, \texttt{diff: false} pour ne jamais exposer \texttt{PGPASSWORD}) et de l'unité systemd \texttt{tp3-app.service} écoutant uniquement sur \texttt{127.0.0.1}, avec handler de redémarrage.
+\end{itemize}
+
+Côté base de données, nous avons ajouté \texttt{roles/postgres/tasks/donnees.yml} (importé dans \texttt{main.yml}) : il copie \texttt{mesures.csv} sur la VM, crée la table \texttt{mesures} détenue par \texttt{tp3}, compte les lignes existantes et n'exécute \texttt{COPY} que si la table est vide (\texttt{when: postgres\_mesures.query\_result[0].n == 0}). Au deuxième passage du playbook, la tâche est bien ignorée (\texttt{skipped=1}) et le bilan affiche \texttt{changed=0}.
+
+En ouvrant un tunnel SSH (\texttt{ssh -L 8501:localhost:8501 azureuser@34.155.199.37}), le tableau de bord Streamlit s'est affiché sur \texttt{http://localhost:8501} avec les 300 mesures des 5 villes (moyenne \texttt{15.0 °C}, maximum \texttt{21.0 °C}).
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=0.90\textwidth]{"../screenshots/partie2/Screenshot From 2026-12-18 11-56-37.png"}
+  \caption{Tableau de bord Streamlit \textit{Températures journalières} ouvert via le tunnel SSH (\texttt{http://localhost:8501}).}
+\end{figure}
+
+% ==================== SECTION 4 ====================
+\section{Reconstruction complète en une commande (Étape 6)}
+
+Nous avons complété \texttt{scripts/deployer.sh} afin d'enchaîner Terraform (\texttt{init} + \texttt{apply -auto-approve}), la génération de l'inventaire, l'attente SSH (\texttt{ansible.builtin.wait\_for\_connection}) et l'exécution complète d'Ansible.
+
+Après avoir détruit l'environnement \texttt{dev} avec \texttt{terraform destroy}, nous avons relancé \texttt{bash scripts/deployer.sh dev}. Lors du premier essai, GCP ayant réattribué exactement la même IP (\texttt{34.155.199.37}) à la nouvelle VM, \texttt{wait\_for\_connection} a bloqué sur un changement de clé d'hôte SSH (\textit{REMOTE HOST IDENTIFICATION HAS CHANGED}). Nous avons donc ajouté \texttt{ssh-keygen -R "\$IP"} dans \texttt{deployer.sh} avant la vérification SSH.
+
+Le redéploiement complet s'est alors déroulé sans aucune intervention manuelle : 5 ressources recréées par Terraform, 24 changements appliqués par Ansible (\texttt{ok=29 changed=24}), tableau de bord accessible immédiatement via le tunnel SSH. Une seconde exécution de \texttt{bash scripts/deployer.sh dev} a confirmé l'idempotence de bout en bout (\texttt{No changes} côté Terraform, \texttt{ok=26 changed=0 skipped=1} côté Ansible). Enfin, nous avons détruit l'environnement \texttt{dev} en conservant le bucket GCS d'état.
+
+\begin{figure}[H]
+  \centering
+  \begin{subfigure}[b]{0.49\textwidth}
+    \includegraphics[width=\textwidth]{"../screenshots/partie2/Screenshot From 2026-12-18 12-14-59.png"}
+    \caption{Redéploiement complet : \texttt{ok=29 changed=24}.}
+  \end{subfigure}
+  \hfill
+  \begin{subfigure}[b]{0.49\textwidth}
+    \includegraphics[width=\textwidth]{"../screenshots/partie2/Screenshot From 2026-12-18 12-17-19.png"}
+    \caption{2\textsuperscript{e} exécution de \texttt{deployer.sh} : \texttt{changed=0}.}
+  \end{subfigure}
+  \caption{Exécution complète et vérification de l'idempotence du script \texttt{deployer.sh}.}
+\end{figure}
+
+\subsection*{Réponse à la question (Étape 6) : \texttt{terraform apply -auto-approve} en dev vs production}
+En environnement de développement (\texttt{dev}), l'option \texttt{-auto-approve} est acceptable car l'infrastructure est éphémère, sans utilisateurs finaux ni données critiques : si une modification détruit ou recrée la VM, on la reconstruit automatiquement en quelques minutes sans impact métier. En production, en revanche, appliquer un plan sans revue humaine préalable est dangereux : une simple erreur de variable ou de module pourrait déclencher une recréation destructive (\texttt{-/+}) sur une base de données, un réseau ou un disque persistant, entraînant une coupure de service ou une perte de données. En production, on sépare donc toujours la phase \texttt{plan} (validée par un pair ou un responsable) de la phase \texttt{apply} sur le plan figé (\texttt{terraform apply prod.plan}).
+
+\end{document}

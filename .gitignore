@@ -11,6 +11,7 @@ crash.log
 *.pem
 *.key
 id_rsa
+.vault_pass*
 
 # Fichiers temporaires LaTeX
 *.aux

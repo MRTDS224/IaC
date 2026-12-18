@@ -1,0 +1,63 @@
+#SPDX-License-Identifier: MIT-0
+---
+# tasks file for roles/app
+- name: Paquet python3-venv installé
+  ansible.builtin.apt:
+    name: python3-venv
+    state: present
+
+- name: Compte système de l'application
+  ansible.builtin.user:
+    name: "{{ app_user }}"
+    system: true
+    shell: /usr/sbin/nologin
+    home: "{{ app_dir }}"
+    create_home: false
+
+- name: Dossier de l'application
+  ansible.builtin.file:
+    path: "{{ app_dir }}"
+    state: directory
+    owner: "{{ app_user }}"
+    group: "{{ app_user }}"
+    mode: "0755"
+
+- name: Environnement Python de l'application
+  ansible.builtin.pip:
+    name: "{{ app_python_packages }}"
+    virtualenv: "{{ app_dir }}/venv"
+    virtualenv_command: python3 -m venv
+  notify: Redémarrer l'application
+
+- name: Code de l'application déployé
+  ansible.builtin.copy:
+    src: app.py
+    dest: "{{ app_dir }}/app.py"
+    owner: "{{ app_user }}"
+    group: "{{ app_user }}"
+    mode: "0644"
+  notify: Redémarrer l'application
+
+- name: Paramètres de connexion à la base
+  ansible.builtin.template:
+    src: app.env.j2
+    dest: "{{ app_env_file }}"
+    owner: "{{ app_user }}"
+    group: "{{ app_user }}"
+    mode: "0600"
+  diff: false
+  notify: Redémarrer l'application
+
+- name: Unité systemd de l'application
+  ansible.builtin.template:
+    src: tp3-app.service.j2
+    dest: "/etc/systemd/system/{{ app_service }}.service"
+    mode: "0644"
+  notify: Redémarrer l'application
+
+- name: Application démarrée et activée
+  ansible.builtin.systemd_service:
+    name: "{{ app_service }}"
+    state: started
+    enabled: true
+    daemon_reload: true

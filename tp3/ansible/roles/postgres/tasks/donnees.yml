@@ -1,0 +1,41 @@
+---
+- name: Fichier mesures.csv copié sur le serveur
+  ansible.builtin.copy:
+    src: mesures.csv
+    dest: "{{ postgres_data_file }}"
+    owner: postgres
+    group: postgres
+    mode: "0644"
+
+- name: Table mesures présente
+  community.postgresql.postgresql_table:
+    login_db: "{{ postgres_db_name }}"
+    name: mesures
+    owner: "{{ postgres_db_user }}"
+    columns:
+      - jour date
+      - ville text
+      - temperature numeric(4,1)
+  become: true
+  become_user: postgres
+
+- name: Nombre de mesures déjà chargées
+  community.postgresql.postgresql_query:
+    login_db: "{{ postgres_db_name }}"
+    query: SELECT count(*) AS n FROM mesures
+  become: true
+  become_user: postgres
+  register: postgres_mesures
+  changed_when: false
+
+- name: Mesures chargées dans la table
+  community.postgresql.postgresql_copy:
+    login_db: "{{ postgres_db_name }}"
+    copy_from: "{{ postgres_data_file }}"
+    dst: mesures
+    options:
+      format: csv
+      header: true
+  become: true
+  become_user: postgres
+  when: postgres_mesures.query_result[0].n == 0

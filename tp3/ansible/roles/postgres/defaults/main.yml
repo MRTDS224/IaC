@@ -1,0 +1,11 @@
+#SPDX-License-Identifier: MIT-0
+---
+# defaults file for roles/postgres
+postgres_version: "16"
+postgres_listen_addresses: localhost
+postgres_max_connections: 80
+
+postgres_db_name: tp3
+postgres_db_user: tp3
+postgres_db_password: "Tp3-ChangeMoi-2026"
+postgres_data_file: /var/lib/postgresql/mesures.csv

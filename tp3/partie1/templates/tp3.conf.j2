@@ -1,0 +1,9 @@
+# {{ ansible_managed }}
+# Paramètres du TP3 pour {{ inventory_hostname }}
+
+# À compléter, à partir des variables de group_vars/db.yml :
+# - listen_addresses
+# - max_connections
+
+listen_addresses = '{{ pg_listen_addresses }}'
+max_connections = {{ pg_max_connections }}

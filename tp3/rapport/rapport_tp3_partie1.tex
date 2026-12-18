@@ -1,0 +1,180 @@
+\documentclass[10pt,a4paper]{article}
+
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage[french]{babel}
+\usepackage{geometry}
+\usepackage{graphicx}
+\usepackage{xcolor}
+\usepackage{hyperref}
+\usepackage{booktabs}
+\usepackage{fancyhdr}
+\usepackage{float}
+\usepackage{subcaption}
+\usepackage{titlesec}
+\usepackage{parskip}
+\usepackage{enumitem}
+
+\geometry{top=1.8cm, bottom=1.8cm, left=1.8cm, right=1.8cm}
+\emergencystretch=2em
+
+\definecolor{inptblue}{HTML}{0B3D91}
+\definecolor{slate}{HTML}{334155}
+
+\hypersetup{
+  colorlinks=true,
+  linkcolor=inptblue,
+  urlcolor=inptblue,
+  plainpages=false
+}
+
+\titleformat{\section}{\large\bfseries\color{inptblue}}{\thesection.}{0.5em}{}[\titlerule]
+\titleformat{\subsection}{\normalsize\bfseries\color{slate}}{\thesubsection}{0.5em}{}
+\titlespacing*{\section}{0pt}{9pt}{4pt}
+\titlespacing*{\subsection}{0pt}{6pt}{2pt}
+
+\pagestyle{fancy}
+\fancyhf{}
+\lhead{\small\textcolor{slate}{Infrastructure as Code}}
+\rhead{\small\textcolor{slate}{TP3 (Partie 1) -- Configuration d'une VM avec Ansible}}
+\cfoot{\small\thepage}
+\renewcommand{\headrulewidth}{0.4pt}
+
+\begin{document}
+
+% ==================== PAGE DE GARDE ====================
+\pagenumbering{roman}
+\begin{titlepage}
+  \noindent
+  \begin{minipage}{0.45\textwidth}
+    \includegraphics[height=2.1cm]{logos/INPT.png}
+  \end{minipage}
+  \hfill
+  \begin{minipage}{0.45\textwidth}
+    \raggedleft
+    \includegraphics[height=2.1cm]{logos/Logo_ANRT_NV.jpg}
+  \end{minipage}
+
+  \vspace{2.2cm}
+
+  \begin{center}
+    {\large\textsc{Institut National des Postes et Télécommunications}}\\[0.3cm]
+    {\normalsize Filière Sciences des données -- Infrastructure as Code}
+
+    \vspace{1.5cm}
+    \rule{\textwidth}{1.2pt}\\[0.5cm]
+    {\LARGE\bfseries\color{inptblue} Compte-rendu du TP3 -- Partie 1}\\[0.35cm]
+    {\Large Configuration automatisée et idempotente d'une VM Ubuntu avec Ansible}\\[0.35cm]
+    \rule{\textwidth}{1.2pt}
+
+    \vspace{1.6cm}
+
+    \begin{tabular}{rl}
+      \textbf{Réalisé par :} & Diallo Mamadou Tahirou \& Compaoré Moustapha \\[0.2cm]
+      \textbf{Groupe :} & \texttt{g100} \\[0.2cm]
+      \textbf{Cible :} & VM Ubuntu 24.04 LTS sur GCP (\texttt{vam-tp2-g100}, \texttt{europe-west9-a}) \\[0.2cm]
+      \textbf{Poste de contrôle :} & Fedora 44 (\texttt{x86\_64}) -- Ansible + collections \texttt{posix}, \texttt{general}, \texttt{postgresql} \\[0.2cm]
+      \textbf{Dépôt GitHub :} & \url{https://github.com/MRTDS224/IaC} \\[0.2cm]
+      \textbf{Date :} & 18 décembre 2026 \\
+    \end{tabular}
+  \end{center}
+
+  \vfill
+  \begin{center}
+    {\small\textcolor{slate}{Année universitaire 2026--2027}}
+  \end{center}
+\end{titlepage}
+\pagenumbering{arabic}
+
+% ==================== SECTION 1 ====================
+\section{Préparation de la cible et inventaire (Étapes 0 et 1)}
+
+L'objectif de cette première partie du TP3 est de configurer notre machine virtuelle Ubuntu 24.04 avec Ansible (paquets de base, comptes administrateurs de l'équipe, accès \texttt{sudo}, pare-feu \texttt{ufw} et serveur PostgreSQL), puis de vérifier que le playbook est idempotent.
+
+Après avoir installé Ansible sur notre poste Fedora (\texttt{dnf install -y ansible}) et les collections nécessaires (\texttt{ansible.posix}, \texttt{community.general}, \texttt{community.postgresql}), nous avons redéployé notre environnement \texttt{dev} du TP2 sur GCP (\texttt{terraform -chdir=../tp2/gcp/envs/dev apply}), qui a créé nos 5 ressources avec l'adresse IP publique \texttt{34.155.199.37}.
+
+Nous avons ensuite généré l'inventaire automatiquement depuis la sortie Terraform avec \texttt{scripts/generer-inventaire.sh}, placé l'hôte \texttt{vam-tp2-g100} dans le groupe \texttt{db} (utilisateur \texttt{azureuser}), puis validé la connectivité SSH et Python (\texttt{/usr/bin/python3.12}) via \texttt{ansible-inventory --graph} et \texttt{ansible all -m ansible.builtin.ping}.
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=0.82\textwidth]{"../screenshots/partie1/Screenshot From 2026-12-18 10-59-26.png"}
+  \caption{Génération de l'inventaire depuis Terraform, graphe des groupes et test \texttt{ping}/\texttt{pong}.}
+\end{figure}
+
+% ==================== SECTION 2 ====================
+\section{Commandes ad hoc et notion d'idempotence (Étape 2)}
+
+Nous avons testé plusieurs commandes ad hoc sur \texttt{vam-tp2-g100} :
+\begin{itemize}[noitemsep, topsep=2pt]
+  \item \texttt{ansible.builtin.setup} (\texttt{filter=ansible\_memtotal\_mb}) : retourne \texttt{SUCCESS} (\texttt{changed: false}) avec \texttt{953 Mo} de RAM ;
+  \item \texttt{ansible all -a "uptime"} : retourne \texttt{CHANGED} (\texttt{rc=0}) ;
+  \item \texttt{ansible.builtin.apt} pour installer \texttt{htop} deux fois de suite : retourne \texttt{SUCCESS} (\texttt{changed: false}) aux deux passages (le paquet étant déjà présent sur l'image Ubuntu 24.04 de GCP, et le second appel ne met plus le cache à jour).
+\end{itemize}
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=0.78\textwidth]{"../screenshots/partie1/Screenshot From 2026-12-18 11-01-32.png"}
+  \caption{Exécution des commandes ad hoc : \texttt{setup}, \texttt{uptime} et \texttt{apt}.}
+\end{figure}
+
+\subsection*{Réponse à la question (Étape 2)}
+La commande \texttt{uptime} affiche \texttt{CHANGED} parce qu'elle utilise par défaut le module \texttt{ansible.builtin.command}. Ce module exécute une commande arbitraire sans pouvoir analyser si elle modifie ou non l'état du système ; par précaution, Ansible considère donc toujours son exécution comme un changement. À l'inverse, le module \texttt{ansible.builtin.apt} est déclaratif et idempotent : il vérifie d'abord l'état du paquet sur la machine et, constatant que \texttt{htop} est déjà installé, ne fait rien et renvoie \texttt{SUCCESS} (\texttt{changed: false}).
+
+% ==================== SECTION 3 ====================
+\section{Variables, configuration de base et PostgreSQL (Étapes 3 à 5)}
+
+Dans \texttt{inventory/group\_vars/all.yml}, nous avons remplacé la liste \texttt{admins} par nos deux comptes (\texttt{tahirou} et \texttt{moustapha}) et déposé les clés publiques correspondantes dans \texttt{files/cles/}. Les paramètres de PostgreSQL (\texttt{pg\_version: "16"}, \texttt{pg\_listen\_addresses: localhost}, \texttt{pg\_max\_connections: 50}, base et utilisateur \texttt{tp3}) sont définis dans \texttt{inventory/group\_vars/db.yml}.
+
+Nous avons ensuite complété \texttt{site.yml} et le modèle Jinja2 \texttt{templates/tp3.conf.j2} :
+\begin{itemize}[noitemsep, topsep=2pt]
+  \item \textbf{Play 1 (\texttt{Configuration de base}) :} installation des paquets de base (\texttt{acl}, \texttt{curl}, \texttt{htop}, \texttt{ufw}) avec \texttt{cache\_valid\_time: 3600}, création du groupe \texttt{admins}, création des comptes \texttt{tahirou} et \texttt{moustapha} membres de \texttt{admins}, déploiement des clés SSH, règle \texttt{sudo} sans mot de passe validée par \texttt{visudo}, puis ouverture du port 22 avant activation d'\texttt{ufw} (pour ne pas couper la connexion SSH d'Ansible).
+  \item \textbf{Play 2 (\texttt{Serveur PostgreSQL}) :} installation de \texttt{postgresql} et \texttt{python3-psycopg2}, déploiement du modèle \texttt{tp3.conf.j2} vers \texttt{/etc/postgresql/16/main/conf.d/90-tp3.conf} avec notification du handler \texttt{Redémarrer PostgreSQL}, activation du service \texttt{postgresql}, puis création de l'utilisateur (\texttt{no\_log: true}) et de la base \texttt{tp3} sous le compte \texttt{postgres}.
+\end{itemize}
+
+Après validation de la syntaxe avec \texttt{ansible-playbook site.yml --syntax-check}, nous avons exécuté le playbook deux fois de suite :
+\begin{itemize}[noitemsep, topsep=2pt]
+  \item \textbf{1\textsuperscript{re} exécution :} \texttt{ok=15 changed=12 unreachable=0 failed=0}, avec déclenchement du handler \texttt{Redémarrer PostgreSQL} ;
+  \item \textbf{2\textsuperscript{e} exécution :} \texttt{ok=14 changed=0 unreachable=0 failed=0}, confirmant l'idempotence complète du playbook.
+\end{itemize}
+
+\begin{figure}[H]
+  \centering
+  \begin{subfigure}[b]{0.49\textwidth}
+    \includegraphics[width=\textwidth]{"../screenshots/partie1/Screenshot From 2026-12-18 11-11-27.png"}
+    \caption{1\textsuperscript{re} exécution : \texttt{ok=15 changed=12} + handler.}
+  \end{subfigure}
+  \hfill
+  \begin{subfigure}[b]{0.49\textwidth}
+    \includegraphics[width=\textwidth]{"../screenshots/partie1/Screenshot From 2026-12-18 11-12-25.png"}
+    \caption{2\textsuperscript{e} exécution : \texttt{ok=14 changed=0}.}
+  \end{subfigure}
+  \caption{Résultats (\texttt{PLAY RECAP}) des deux premières exécutions de \texttt{site.yml}.}
+\end{figure}
+
+Nous avons ensuite vérifié directement par SSH avec le compte \texttt{tahirou} que \texttt{sudo -n true} réussit sans mot de passe et que PostgreSQL renvoie bien \texttt{max\_connections = 50}.
+
+% ==================== SECTION 4 ====================
+\section{Prévisualisation (\texttt{--check --diff}), modification et vérification (Étape 6)}
+
+Nous avons passé \texttt{pg\_max\_connections} de \texttt{50} à \texttt{80} dans \texttt{inventory/group\_vars/db.yml}, puis lancé \texttt{ansible-playbook site.yml --check --diff}. Ansible a affiché la différence exacte attendue (\texttt{-max\_connections = 50} / \texttt{+max\_connections = 80}) et la notification prévue du handler sans rien modifier sur la VM.
+
+Après application réelle (\texttt{ansible-playbook site.yml}), seuls le fichier de configuration et le handler \texttt{Redémarrer PostgreSQL} se sont exécutés (\texttt{changed=2}). La requête \texttt{SHOW max\_connections;} a alors renvoyé \texttt{80}, et une dernière exécution du playbook a de nouveau affiché \texttt{changed=0}.
+
+\begin{figure}[H]
+  \centering
+  \begin{subfigure}[b]{0.56\textwidth}
+    \includegraphics[width=\textwidth]{"../screenshots/partie1/Screenshot From 2026-12-18 11-14-04.png"}
+    \caption{Différence affichée par \texttt{--check --diff} (\texttt{50} $\rightarrow$ \texttt{80}).}
+  \end{subfigure}
+  \hfill
+  \begin{subfigure}[b]{0.42\textwidth}
+    \includegraphics[width=\textwidth]{"../screenshots/partie1/Screenshot From 2026-12-18 11-15-26.png"}
+    \caption{Vérification PostgreSQL : \texttt{max\_connections = 80}.}
+  \end{subfigure}
+  \caption{Prévisualisation de la modification et vérification après redémarrage de PostgreSQL.}
+\end{figure}
+
+\subsection*{Réponse à la question (Étape 6)}
+Si le fichier de configuration avait été écrit par une commande shell (par exemple \texttt{echo ... > 90-tp3.conf}), la deuxième exécution afficherait encore \texttt{changed} (et non \texttt{changed=0}) : le module \texttt{shell} réécrirait le fichier à chaque passage sans comparer son contenu, ce qui déclencherait inutilement le handler et provoquerait un redémarrage systématique de PostgreSQL à chaque exécution du playbook. Le module \texttt{template}, lui, compare l'empreinte du fichier généré à celui présent sur la machine et ne notifie le handler que lorsqu'une différence réelle existe.
+
+\end{document}
